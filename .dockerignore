@@ -1,0 +1,7 @@
+# Keep local data, credentials and model artifacts out of the build context.
+*
+!pyproject.toml
+!uv.lock
+!src/
+src/*
+!src/*.py

@@ -48,5 +48,31 @@ services:
       retries: 10
       start_period: 60s
 
+  serving:
+    build:
+      context: .
+      dockerfile: docker/serving.Dockerfile
+
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+    # Containers reach MLflow by its Compose service name and internal port.
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - MODEL_NAME
+      - MODEL_ALIAS
+
+    ports:
+      - "127.0.0.1:3000:3000"
+
+    # Readiness runs a sample prediction against the model loaded at startup.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   postgres_data:
