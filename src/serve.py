@@ -1,5 +1,7 @@
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from threading import Lock
 
 import mlflow
 import pandas as pd
@@ -10,6 +12,7 @@ from src.config import MODEL_ALIAS, MODEL_NAME, get_tracking_uri
 from src.features import FEATURE_NAMES, SAMPLE_ROW
 
 logger = logging.getLogger(__name__)
+reload_lock = Lock()
 
 
 class CustomerFeatures(BaseModel):
@@ -33,6 +36,13 @@ class CustomerFeatures(BaseModel):
 class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     features: CustomerFeatures = Field(examples=[SAMPLE_ROW])
+
+
+@dataclass
+class LoadedModel:
+    # Keep readiness with its model so an older probe cannot mark a new model unready.
+    model: mlflow.pyfunc.PyFuncModel
+    ready: bool
 
 
 def predict_churn(model: mlflow.pyfunc.PyFuncModel, features: CustomerFeatures) -> int:
@@ -59,17 +69,19 @@ def check_model_ready(model: mlflow.pyfunc.PyFuncModel) -> bool:
     return True
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Resolve the alias once at startup. Restart the API to pick up a new promotion.
-    tracking_uri = get_tracking_uri()
-    mlflow.set_tracking_uri(tracking_uri)
+def load_from_registry() -> LoadedModel:
+    # Resolve the alias again on every reload so promotions and rollbacks both work.
     model_uri = f"models:/{MODEL_NAME}@{MODEL_ALIAS}"
     model = mlflow.pyfunc.load_model(model_uri)
+    ready = check_model_ready(model)
+    return LoadedModel(model=model, ready=ready)
 
-    # Warm up the model. A failed prediction can be retried by the next readiness probe.
-    app.state.model = model
-    app.state.ready = check_model_ready(model)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    tracking_uri = get_tracking_uri()
+    mlflow.set_tracking_uri(tracking_uri)
+    app.state.active_model = load_from_registry()
     yield
 
 
@@ -85,10 +97,9 @@ def health() -> dict[str, str]:
 @app.get("/ready")
 def readiness(request: Request) -> dict[str, str]:
     # Recheck the loaded model without downloading it from MLflow again.
-    model = request.app.state.model
-    ready = check_model_ready(model)
-    request.app.state.ready = ready
-    if not ready:
+    active_model = request.app.state.active_model
+    active_model.ready = check_model_ready(active_model.model)
+    if not active_model.ready:
         raise HTTPException(status_code=503, detail="Model is not ready")
 
     return {"status": "ready"}
@@ -96,9 +107,28 @@ def readiness(request: Request) -> dict[str, str]:
 
 @app.post("/predict")
 def predict(payload: PredictionRequest, request: Request) -> dict[str, int]:
-    if not request.app.state.ready:
+    active_model = request.app.state.active_model
+    if not active_model.ready:
         raise HTTPException(status_code=503, detail="Model is not ready")
 
-    model = request.app.state.model
-    predicted_churn = predict_churn(model, payload.features)
+    predicted_churn = predict_churn(active_model.model, payload.features)
     return {"prediction": predicted_churn}
+
+
+@app.post("/reload")
+def reload_model(request: Request) -> dict[str, str | None]:
+    # Only reloads take this lock. Predictions can still use the current model.
+    with reload_lock:
+        try:
+            candidate = load_from_registry()
+            model_id = candidate.model.metadata.model_id
+        except Exception as error:
+            logger.warning(f"Model reload failed: {error}")
+            raise HTTPException(status_code=503, detail="Could not load model from MLflow") from error
+
+        if not candidate.ready:
+            raise HTTPException(status_code=503, detail="New model failed the readiness check")
+
+        # Switch only after the sample prediction succeeds.
+        request.app.state.active_model = candidate
+        return {"status": "reloaded", "alias": MODEL_ALIAS, "model_id": model_id}
