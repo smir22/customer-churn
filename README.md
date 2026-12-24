@@ -9,8 +9,8 @@ This project will build a local MLOps workflow for training, comparing and servi
 The project is at the data exploration stage. The training script and services are still to come.
 
 1. Download [Iranian Churn from the UCI Machine Learning Repository](https://doi.org/10.24432/C5JW3Z).
-2. Extract `Customer Churn.csv` into `data/`, keeping the original filename.
-3. Inspect the column names, data types, missing values, duplicate rows and class balance. Some column names contain repeated spaces.
+2. Extract `Customer Churn.csv` and save it as `data/CustomerChurn.csv`.
+3. Run `uv run python -m src.explore` to inspect column names, data types, missing values, duplicate rows and class balance. Some column names contain repeated spaces.
 
 Each row represents one customer. The target column, `Churn`, is `1` if the customer left and `0` if they stayed. Before training, check that each input would have been available at the end of month nine.
 
