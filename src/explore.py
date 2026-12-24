@@ -4,34 +4,49 @@ from src.features import DATA_PATH, FEATURE_NAMES, TARGET, normalize_column
 
 
 def main():
-    df = pd.read_csv(DATA_PATH).rename(columns=normalize_column)
-    print(f"Rows: {len(df)} | Columns: {len(df.columns)}")
-    print(f"Missing values: {df.isna().sum().sum()}")
-    print(f"Duplicate rows beyond the first occurrence: {df.duplicated().sum()}")
+    df = pd.read_csv(DATA_PATH)
+    df = df.rename(columns=normalize_column)
 
-    summary = df.describe().T    # Generates statistics for df ie mean, std, min etc
+    row_count, column_count = df.shape
+    missing_by_column = df.isna().sum()
+    total_missing = missing_by_column.sum()
+    duplicate_count = df.duplicated().sum()
+
+    print(f"Rows: {row_count} | Columns: {column_count}")
+    print(f"Missing values: {total_missing}")
+    print(f"Duplicate rows beyond the first occurrence: {duplicate_count}")
+
+    # Show one row per column so we can compare distributions and missing values.
+    summary = df.describe().T
     summary.insert(0, "dtype", df.dtypes)
-    summary.insert(1, "missing", df.isna().sum())
-    print(summary.round(2).to_string())
-    # We print these to understand skew and distribution
+    summary.insert(1, "missing", missing_by_column)
+    rounded_summary = summary.round(2)
+    print(rounded_summary.to_string())
 
-    # Calculate Churn %
-    counts = df[TARGET].value_counts().sort_index()
+    # Sort by the churn label so customers who stayed appear first.
+    counts = df[TARGET].value_counts()
+    counts = counts.sort_index()
+    percentages = 100 * counts / row_count
+    churn_summary = pd.DataFrame({"customers": counts, "percent": percentages.round(2)})
     print("\nChurn (0 = stayed, 1 = left)")
-    print(pd.DataFrame({"customers": counts, "percent": (100 * counts / len(df)).round(2)}))
+    print(churn_summary)
 
-    # Investigating potential data leakage - is Status & Churn the same?
+    # Check whether account status reveals the churn outcome.
+    churn_by_status = pd.crosstab(df["status"], df[TARGET])
     print("\nChurn by account status")
-    print(pd.crosstab(df["status"], df[TARGET]))
+    print(churn_by_status)
 
-    # Investigating age vs age group, are they different or the same?
+    # Check whether age group adds information beyond age.
+    ages_by_group = df.groupby("age_group")["age"].unique()
     print("\nAges recorded in each age group")
-    print(df.groupby("age_group")["age"].unique())
+    print(ages_by_group)
 
-    # Identifying if any features
+    # Count profiles where customers with identical features had different outcomes.
     labels_per_profile = df.groupby(FEATURE_NAMES)[TARGET].nunique()
+    has_both_outcomes = labels_per_profile > 1
+    conflicting_profile_count = has_both_outcomes.sum()
     print(f"Distinct input profiles: {len(labels_per_profile)}")
-    print(f"Profiles with both churn outcomes: {(labels_per_profile > 1).sum()}")
+    print(f"Profiles with both churn outcomes: {conflicting_profile_count}")
 
 
 if __name__ == "__main__":

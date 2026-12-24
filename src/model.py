@@ -18,7 +18,9 @@ def train_model(
 ) -> RandomForestClassifier:
 
     model = RandomForestClassifier(
-        n_estimators=n_estimators, max_depth=max_depth, random_state=random_state
+        n_estimators=n_estimators,
+        max_depth=max_depth,
+        random_state=random_state,
     )
     model.fit(X_train, y_train)
 
@@ -35,4 +37,5 @@ def save_model(model: RandomForestClassifier, path: Path = MODEL_PATH) -> None:
 
 def load_model(path: Path = MODEL_PATH) -> RandomForestClassifier:
     # Reload our trusted local copy to reproduce predictions without retraining.
-    return joblib.load(path)
+    model = joblib.load(path)
+    return model

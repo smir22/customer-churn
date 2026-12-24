@@ -40,4 +40,7 @@ SAMPLE_ROW = {
 
 def normalize_column(name: str) -> str:
     # split() collapses repeated spaces such as those in "Call  Failure".
-    return "_".join(name.lower().split())
+    lowercase_name = name.lower()
+    words = lowercase_name.split()
+    normalized_name = "_".join(words)
+    return normalized_name

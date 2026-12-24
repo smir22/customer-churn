@@ -1,14 +1,14 @@
 import argparse
 import logging
-import os
 from pathlib import Path
 
 import mlflow
 import mlflow.sklearn
 from mlflow.models import infer_signature
 
-from src.data import SPLIT_SEED, load_data, prepare_training_data, split_data
-from src.evaluation import CV_FOLDS, cross_validate_model, evaluate_model
+from src.config import CV_FOLDS, EXPERIMENT_NAME, SPLIT_SEED, get_tracking_uri
+from src.data import load_data, prepare_training_data, split_data
+from src.evaluation import cross_validate_model, evaluate_model
 from src.features import DATA_PATH, FEATURE_NAMES, TARGET
 from src.model import MODEL_PATH, save_model, train_model
 
@@ -24,7 +24,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-depth", type=int, default=None, help="Maximum tree depth")
     parser.add_argument("--random-state", type=int, default=42, help="Random seed for the forest")
     parser.add_argument("--model-path", type=Path, default=MODEL_PATH, help="Output model file")
-    return parser.parse_args()
+    args = parser.parse_args()
+    return args
 
 
 def main():
@@ -39,8 +40,9 @@ def main():
     X_train, X_test, y_train, y_test = split_data(X, y)
 
     # Require the tracking URI so a missing export doesn't create a local run by mistake.
-    mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
-    mlflow.set_experiment("customer-churn")
+    tracking_uri = get_tracking_uri()
+    mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_experiment(EXPERIMENT_NAME)
 
     # Keep the parameters, metrics and saved model together under one run ID.
     with mlflow.start_run() as run:
@@ -70,8 +72,10 @@ def main():
             mlflow.log_metric("cv_f1", score, step=fold)
 
         # Compare runs by mean F1. The standard deviation shows how much the scores vary.
-        logger.info(f"CV F1 mean: {scores.mean():.4f} | Standard deviation: {scores.std():.4f}")
-        mlflow.log_metrics({"cv_f1_mean": scores.mean(), "cv_f1_std": scores.std()})
+        cv_f1_mean = scores.mean()
+        cv_f1_std = scores.std()
+        logger.info(f"CV F1 mean: {cv_f1_mean:.4f} | Standard deviation: {cv_f1_std:.4f}")
+        mlflow.log_metrics({"cv_f1_mean": cv_f1_mean, "cv_f1_std": cv_f1_std})
 
         # Keep the test metrics separate from the scores used to compare runs.
         metrics = evaluate_model(model, X_test, y_test)
@@ -79,12 +83,15 @@ def main():
 
         # Use a few examples to record the input columns and prediction type for serving.
         sample = X_train.head(5)
+        sample_predictions = model.predict(sample)
+        signature = infer_signature(sample, sample_predictions)
+        input_example = sample.head(1)
 
         mlflow.sklearn.log_model(
             model,
             name="model",
-            signature=infer_signature(sample, model.predict(sample)),
-            input_example=sample.head(1),
+            signature=signature,
+            input_example=input_example,
             # Skops needs to recognise the tree objects inside our own random forest.
             skops_trusted_types=["sklearn.tree._tree.Tree"],
         )
