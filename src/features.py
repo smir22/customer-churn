@@ -3,6 +3,8 @@ from pathlib import Path
 DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "CustomerChurn.csv"
 TARGET = "churn"
 
+# Exclude age_group because each age already maps to one group in this dataset.
+# Exclude churn because it's the outcome we're predicting. Using it as an input would leak the answer.
 # Use account status from the observation period, before the churn outcome.
 FEATURE_NAMES = [
     "call_failure",
