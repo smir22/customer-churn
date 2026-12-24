@@ -1,9 +1,13 @@
 import argparse
 import logging
+import os
 from pathlib import Path
 
 import joblib
+import mlflow
+import mlflow.sklearn
 import pandas as pd
+from mlflow.models import infer_signature
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
 from sklearn.model_selection import GroupShuffleSplit
@@ -100,20 +104,56 @@ def load_model(path: Path = MODEL_PATH) -> RandomForestClassifier:
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
+
     raw_data = load_data(DATA_PATH)
     data = prepare_training_data(raw_data)
+
     X = data[FEATURE_NAMES]
     y = data[TARGET]
     X_train, X_test, y_train, y_test = split_data(X, y)
 
-    model = train_model(
-        X_train, y_train,
-        n_estimators=args.n_estimators,
-        max_depth=args.max_depth,
-        random_state=args.random_state,
-    )
-    evaluate_model(model, X_test, y_test)
-    save_model(model, args.model_path)
+    # Require the tracking URI so a missing export doesn't create a local run by mistake.
+    mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
+    mlflow.set_experiment("customer-churn")
+
+    # Keep the parameters, metrics and saved model together under one run ID.
+    with mlflow.start_run() as run:
+        logger.info(f"MLflow run: {run.info.run_id}")
+
+        # Record both seeds so we can reproduce the data split and the forest.
+        mlflow.log_params({
+            "n_estimators": args.n_estimators,
+            "max_depth": args.max_depth,
+            "random_state": args.random_state,
+            "split_seed": SPLIT_SEED,
+        })
+
+        # Train model
+        model = train_model(
+            X_train, y_train,
+            n_estimators=args.n_estimators,
+            max_depth=args.max_depth,
+            random_state=args.random_state,
+        )
+
+        # Evaluate and log metrics
+        metrics = evaluate_model(model, X_test, y_test)
+        mlflow.log_metrics(metrics)
+
+        # Use a few examples to record the input columns and prediction type for serving.
+        sample = X_train.head(5)
+
+        mlflow.sklearn.log_model(
+            model,
+            name="model",
+            signature=infer_signature(sample, model.predict(sample)),
+            input_example=sample.head(1),
+            # Skops needs to recognise the tree objects inside our own random forest.
+            skops_trusted_types=["sklearn.tree._tree.Tree"],
+        )
+
+        # Keep a local copy for quick checks alongside the model logged in MLflow.
+        save_model(model, args.model_path)
 
 
 if __name__ == "__main__":
