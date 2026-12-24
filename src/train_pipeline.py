@@ -1,5 +1,6 @@
 import argparse
 import logging
+import warnings
 from pathlib import Path
 
 import mlflow
@@ -24,13 +25,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-depth", type=int, default=None, help="Maximum tree depth")
     parser.add_argument("--random-state", type=int, default=42, help="Random seed for the forest")
     parser.add_argument("--model-path", type=Path, default=MODEL_PATH, help="Output model file")
+    parser.add_argument("--verbose", action="store_true", help="Show folds, confusion matrix and MLflow details")
     args = parser.parse_args()
     return args
 
 
-def main():
+def configure_logging(verbose: bool) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    if verbose:
+        return
+
+    # Keep the pipeline summary visible and hide routine messages from helper modules.
+    logging.getLogger("src").setLevel(logging.WARNING)
+    logging.getLogger("mlflow").setLevel(logging.WARNING)
+
+    # Training and the API both reject missing values, so integer inputs are safe here.
+    warnings.filterwarnings(
+        "ignore",
+        message="Hint: Inferred schema contains integer column",
+        category=UserWarning,
+        module=r"mlflow\.types\.utils",
+    )
+
+
+def main():
     args = parse_args()
+    configure_logging(args.verbose)
 
     raw_data = load_data(DATA_PATH)
     data = prepare_training_data(raw_data)
@@ -46,7 +66,8 @@ def main():
 
     # Keep the parameters, metrics and saved model together under one run ID.
     with mlflow.start_run() as run:
-        logger.info(f"MLflow run: {run.info.run_id}")
+        if args.verbose:
+            logger.info(f"MLflow run: {run.info.run_id}")
 
         # Record both seeds so we can reproduce the data split and the forest.
         mlflow.log_params({
@@ -68,7 +89,8 @@ def main():
         # Record the individual folds as steps in one MLflow run.
         scores = cross_validate_model(model, X_train, y_train)
         for fold, score in enumerate(scores, start=1):
-            logger.info(f"Fold {fold}/{CV_FOLDS} F1: {score:.4f}")
+            if args.verbose:
+                logger.info(f"Fold {fold}/{CV_FOLDS} F1: {score:.4f}")
             mlflow.log_metric("cv_f1", score, step=fold)
 
         # Compare runs by mean F1. The standard deviation shows how much the scores vary.
@@ -80,6 +102,11 @@ def main():
         # Keep the test metrics separate from the scores used to compare runs.
         metrics = evaluate_model(model, X_test, y_test)
         mlflow.log_metrics(metrics)
+        if not args.verbose:
+            logger.info(
+                f"Test F1: {metrics['f1']:.4f} | Precision: {metrics['precision']:.4f} | "
+                f"Recall: {metrics['recall']:.4f} | Accuracy: {metrics['accuracy']:.4f}"
+            )
 
         # Use a few examples to record the input columns and prediction type for serving.
         sample = X_train.head(5)
@@ -98,6 +125,8 @@ def main():
 
         # Keep a local copy for quick checks alongside the model logged in MLflow.
         save_model(model, args.model_path)
+
+    logger.info(f"Training complete: {args.n_estimators} trees saved to {args.model_path.name}")
 
 
 if __name__ == "__main__":
