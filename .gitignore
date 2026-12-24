@@ -5,9 +5,15 @@ build/
 dist/
 wheels/
 *.egg-info
-
 # Virtual environments
 .venv
 
+# Secrets
+.env
+
 # Locally trained model
 /model.pkl
+
+# MLflow
+/mlflow-artifacts/
+/mlruns/
