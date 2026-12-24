@@ -3,22 +3,16 @@ import logging
 import os
 from pathlib import Path
 
-import joblib
 import mlflow
 import mlflow.sklearn
-import pandas as pd
 from mlflow.models import infer_signature
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
-from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold, cross_val_score
 
-from src.data import load_data, prepare_training_data
+from src.data import SPLIT_SEED, load_data, prepare_training_data, split_data
+from src.evaluation import CV_FOLDS, cross_validate_model, evaluate_model
 from src.features import DATA_PATH, FEATURE_NAMES, TARGET
+from src.model import MODEL_PATH, save_model, train_model
 
 logger = logging.getLogger(__name__)
-MODEL_PATH = Path(__file__).resolve().parents[1] / "model.pkl"
-SPLIT_SEED = 42  # Keep the same test profiles when comparing different forests.
-CV_FOLDS = 5
 
 
 def parse_args() -> argparse.Namespace:
@@ -31,93 +25,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--random-state", type=int, default=42, help="Random seed for the forest")
     parser.add_argument("--model-path", type=Path, default=MODEL_PATH, help="Output model file")
     return parser.parse_args()
-
-
-def split_data(X: pd.DataFrame, y: pd.Series):
-    # Give identical feature profiles the same ID, even when their churn labels differ.
-    profiles = X.groupby(FEATURE_NAMES).ngroup()
-
-    # Hold out 30% of the profiles once. Only the training set goes into the five folds.
-    splitter = GroupShuffleSplit(
-        n_splits=1,
-        test_size=0.30,
-        random_state=SPLIT_SEED
-    )
-
-    train_idx, test_idx = next(
-        splitter.split(X, y, groups=profiles)
-    )
-    X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-    y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
-
-    # Both sets need examples of customers who stayed and customers who left.
-    if y_train.nunique() < 2 or y_test.nunique() < 2:
-        raise ValueError("Both splits must contain churners and non-churners")
-
-    logger.info(f"Training rows: {len(X_train)} | Test rows: {len(X_test)}")
-    return X_train, X_test, y_train, y_test
-
-
-def train_model(
-    X_train: pd.DataFrame,
-    y_train: pd.Series,
-    n_estimators: int,
-    max_depth: int | None,
-    random_state: int,
-) -> RandomForestClassifier:
-
-    model = RandomForestClassifier(
-        n_estimators=n_estimators, max_depth=max_depth, random_state=random_state
-    )
-    model.fit(X_train, y_train)
-
-    logger.info(f"Training completed with {model.n_estimators} trees")
-    return model
-
-
-def cross_validate_model(model: RandomForestClassifier, X_train: pd.DataFrame, y_train: pd.Series):
-    profiles = X_train.groupby(FEATURE_NAMES).ngroup()
-
-    # Keep matching profiles together and aim for a similar churn rate in each fold.
-    splitter = StratifiedGroupKFold(n_splits=CV_FOLDS, shuffle=True, random_state=SPLIT_SEED)
-
-    # Each fold gets a fresh copy of the model settings. The fitted trees aren't reused.
-    # Train on four folds and score on the fifth, rotating until each fold has been scored.
-    return cross_val_score(
-        model,
-        X_train,
-        y_train,
-        groups=profiles,
-        cv=splitter,
-        scoring="f1",
-        error_score="raise",
-    )
-
-
-def evaluate_model(model: RandomForestClassifier, X_test: pd.DataFrame, y_test: pd.Series):
-    predictions = model.predict(X_test)
-    metrics = {
-        "accuracy": accuracy_score(y_test, predictions),
-        "precision": precision_score(y_test, predictions, zero_division=0),
-        "recall": recall_score(y_test, predictions, zero_division=0),
-        "f1": f1_score(y_test, predictions, zero_division=0),
-    }
-    for name, value in metrics.items():
-        logger.info(f"{name}: {value:.4f}")
-
-    matrix = confusion_matrix(y_test, predictions, labels=[0, 1])
-    logger.info(f"Confusion matrix (rows = actual, columns = predicted, 0 = stayed, 1 = left):\n{matrix}")
-    return metrics
-
-
-def save_model(model: RandomForestClassifier, path: Path = MODEL_PATH) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, path)
-    logger.info(f"Model saved to {path}")
-
-
-def load_model(path: Path = MODEL_PATH) -> RandomForestClassifier:
-    return joblib.load(path)
 
 
 def main():
