@@ -1,16 +1,61 @@
 # Customer churn prediction
 
-Can a telecom provider use nine months of customer activity to identify customers likely to leave by the end of month 12? The three-month gap gives the retention team time to act.
+Predict which telecom customers are likely to leave, and run the model through a full MLOps lifecycle on one machine: train, track, register, serve and detect drift.
 
-This project trains and compares churn classifiers, serves the production model through FastAPI and checks for changes in customer behaviour with Evidently.
+**[Watch the demo](docs/demo.mp4)** to see the full loop: train, register, serve, predict and detect drift.
 
-## Getting started
+**Stack:** scikit-learn, MLflow, PostgreSQL, FastAPI, Evidently, Docker Compose, uv and Make.
 
-Run the commands below from the repository root with Docker Compose, `uv`, GNU Make and `curl` installed. The repository includes `data/CustomerChurn.csv`. Each row represents one customer, and the target `Churn` is `1` if they left and `0` if they stayed. Run `uv run python -m src.explore` to inspect the data.
+[Overview](#overview) · [Architecture](#architecture) · [Setup](#setup) · [Lifecycle](#the-model-lifecycle) · [Screenshots](#screenshots) · [Production](#what-id-add-for-production)
+
+## Overview
+
+**The problem.** Can a telecom provider use nine months of customer activity to identify customers likely to leave by the end of month 12? The three-month gap gives the retention team time to act.
+
+**The dataset.** [Iranian Churn](https://doi.org/10.24432/C5JW3Z) from the UCI Machine Learning Repository has 3,150 customers, and 15.7% of them left. The model uses 12 inputs, including call time, texts, complaints and account status. The target, `Churn`, is `1` if the customer left and `0` if they stayed. The CSV is included in this repository.
+
+**The result.** The production model is a random forest with 200 trees. On customers held out from training, it scores:
+
+| F1 | Precision | Recall | Accuracy |
+| --- | --- | --- | --- |
+| 0.818 | 0.833 | 0.803 | 0.949 |
+
+F1 for the churn class is the main measure. Accuracy can mislead here, because predicting that nobody leaves would already be about 86% accurate on these customers. Precision shows how many flagged customers really left, and recall shows how many of the customers who left were flagged.
+
+## Architecture
+
+![Architecture diagram: train, track, register, serve and detect drift, with MLflow, PostgreSQL and FastAPI running in Docker Compose](docs/architecture.drawio.png)
+
+The same flow as a Mermaid diagram:
+
+```mermaid
+flowchart LR
+    data[(Customer data)] --> train[Train<br/>scikit-learn]
+    train --> track[Track<br/>MLflow runs]
+    track --> register[Register<br/>MLflow registry]
+    register -->|production alias| serve[Serve<br/>FastAPI]
+    serve -.->|not built yet:<br/>logged requests| drift[Detect drift<br/>Evidently]
+    data -->|training reference| drift
+    simulated[(Simulated<br/>shifted data)] --> drift
+    drift -->|report and metrics| track
+```
+
+| Part | Where it runs | Job |
+| --- | --- | --- |
+| Training, registration and drift checks | Host, with `uv` | Run on demand through Make |
+| MLflow, port 5002 | Docker Compose | Track runs, store model files and hold the registry |
+| PostgreSQL | Docker Compose | Store MLflow's run and registry data |
+| FastAPI, port 3000 | Docker Compose | Load the production model and return predictions |
+
+## Setup
+
+You need Git, Docker with Compose, [`uv`](https://docs.astral.sh/uv/getting-started/installation/), GNU Make and `curl`. Ports 3000 and 5002 must be free.
 
 ### First launch
 
 ```bash
+git clone https://github.com/smir22/customer-churn.git
+cd customer-churn
 make bootstrap
 ```
 
@@ -25,7 +70,17 @@ This runs four steps in order. You can also run each one separately.
 
 If you already have a `.env` file, make sure it defines `POSTGRES_PASSWORD`. Setup preserves the existing file. A healthy MLflow server can have an empty registry, which is why registration comes before serving.
 
-Try `POST /predict` with the example in [Swagger UI](http://localhost:3000/docs).
+The first launch trains the default 100-tree model, which scores a test F1 of 0.809. To get the 200-tree model described above, follow [the lifecycle commands](#the-model-lifecycle).
+
+Ask for a prediction. The response is `{"prediction":0}`, meaning this customer is expected to stay.
+
+```bash
+curl -fsS http://localhost:3000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"features": {"call_failure": 8, "complains": 0, "subscription_length": 38, "charge_amount": 0, "seconds_of_use": 4370, "frequency_of_use": 71, "frequency_of_sms": 5, "distinct_called_numbers": 17, "tariff_plan": 1, "status": 1, "age": 30, "customer_value": 197.64}}'
+```
+
+You can also try it in [Swagger UI](http://localhost:3000/docs). Then run `make drift-check` to complete the loop.
 
 ### Everyday commands
 
@@ -36,16 +91,6 @@ make up
 make status
 curl -fsS http://localhost:3000/ready
 ```
-
-To try another model, run these steps separately. Training records a candidate. Registration decides whether to move the alias. Reload tells the running API to read the alias again.
-
-```bash
-make train TRAIN_ARGS="--n-estimators 200"
-make register
-make reload
-```
-
-Run `make drift-check` to compare the reference and current data, save `drift_report.html` and `drift_summary.json`, and log both to MLflow. The first check generates the two CSVs if both are absent. Later checks reuse them. Run `make generate-drift` to deliberately replace both files.
 
 Make uses `http://localhost:5002` for host commands, even if your shell points to another MLflow server. You can override `MLFLOW_TRACKING_URI` on the Make command line. For example, `make drift-check MLFLOW_TRACKING_URI=` saves the reports locally and skips MLflow.
 
@@ -89,23 +134,65 @@ Compose waits for PostgreSQL to accept connections before starting MLflow, then 
 - If the API keeps restarting, run `docker compose logs --tail=50 serving`. If the production alias is missing, run `make register` and `make serve`. Train first if there are no runs.
 - Use `make down` to stop the stack. Keep the PostgreSQL volume and `mlflow-artifacts/` so the registry and model files survive. Removing the volume with `docker compose down -v` deletes the registry.
 
-## Evaluation plan
+## The model lifecycle
 
-Start with a random forest classifier and use the F1 score for the churn class to compare runs. Track precision and recall separately to understand the trade-off between contacting customers who would have stayed and missing customers who leave.
+1. **Train.** `make train` holds out 30% of customer profiles for testing, then runs five-fold cross-validation on the rest. Customers with identical inputs always stay on the same side of a split, so the model isn't tested on a profile it has already seen.
+2. **Track.** Each run logs its settings, scores, dataset hash, package versions and model to MLflow.
+3. **Register.** `make register` finds the run with the highest mean cross-validation F1. It moves the `production` alias only if that run beats the current model and passes a sample prediction. Test scores are never used to choose a model.
+4. **Serve.** The API loads whichever version holds the `production` alias. `make reload` switches to a newly promoted model without a restart. If the new model fails to load or predict, the API keeps the old one.
+5. **Detect drift.** `make drift-check` compares the training data with current data, saves `drift_report.html` and `drift_summary.json`, and logs both to MLflow.
 
-## Workflow
+To take another model through the loop:
 
-```mermaid
-flowchart LR
-    A[Customer data] --> B[Train and evaluate]
-    B --> C[Track runs in MLflow]
-    C --> D[Register best model]
-    D -->|production alias| E[FastAPI predictions]
-    A -->|Training reference| F[Evidently drift report]
-    G[Simulated current data] --> F
+```bash
+make train TRAIN_ARGS="--n-estimators 200"
+make register
+make reload
 ```
 
-Docker Compose runs PostgreSQL, MLflow and the prediction API. Training and drift checks run locally with `uv`. The drift check compares training data with a deliberately shifted sample.
+### Drift results
+
+The current data is simulated: call time is tripled and texts are cut to about a quarter. Evidently flags exactly those two features out of 12. In a separate check on the held-out customers, the same shift cut the production model's F1 from 0.82 to 0.68.
+
+The check reports dataset drift when at least 10% of features change. That suits the 2,187 rows compared here, but small batches give false alarms. In a test with unshifted data, 19 of 40 samples of 200 rows were flagged, compared with 1 of 40 samples of 500 rows.
+
+The first check creates both CSVs. Later checks reuse them, and `make generate-drift` replaces them.
+
+## Screenshots
+
+**MLflow runs.** Four forests compared. The 200-tree run has the highest mean cross-validation F1 (`cv_f1_mean`), so it was promoted.
+
+![Four MLflow runs compared by parameters and metrics](docs/screenshots/mlflow-comparison.png)
+
+**Registered model.** Version 1 holds the `production` alias that the API loads.
+
+![Registered churn model with the production alias on version 1](docs/screenshots/mlflow-registry.png)
+
+**Prediction response.** The API predicts that this customer will stay.
+
+![Swagger UI showing a 200 response with prediction 0](docs/screenshots/prediction.png)
+
+**Drift report.** Evidently detects the simulated change in 2 of 12 features.
+
+![Evidently report showing dataset drift detected in 2 of 12 columns](docs/screenshots/drift-report.png)
+
+**Drift run in MLflow.** Each check is logged with its result, threshold and dataset hashes.
+
+![MLflow monitoring run with drift metrics and dataset hashes](docs/screenshots/mlflow-monitoring.png)
+
+## What I'd add for production
+
+This project runs on one machine and has no automated tests yet. These are the changes I'd make, starting with the most important.
+
+| Area | Now | Production |
+| --- | --- | --- |
+| Tests and CI | Manual checks | Test the data split, promotion rule and API in GitHub Actions, then build and scan the images |
+| Security | Local ports only, with no login on the API or MLflow | TLS, authentication, restricted access to `/reload` and a secrets manager |
+| Storage | Local PostgreSQL volume and model folder | Managed PostgreSQL and object storage, such as Amazon RDS and S3, with backups |
+| Deployment | Docker Compose on one machine | Kubernetes with several API replicas, defined in Terraform |
+| Model releases | One alias switches all traffic | A canary release with automatic rollback |
+| Monitoring | Drift checks on simulated data, run by hand | Log real requests, schedule drift checks and track latency and errors in Prometheus and Grafana |
+| Retraining | Run by hand | Trigger retraining from drift or a drop in F1 once real outcomes arrive, with approval before promotion |
 
 ## Dataset credit
 
