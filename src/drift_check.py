@@ -33,6 +33,7 @@ def get_drift_share(drift_metrics: list[dict]) -> float:
 
 def run_drift_check(reference_features: pd.DataFrame, current_features: pd.DataFrame) -> dict:
     data_drift_preset = DataDriftPreset(drift_share=DATASET_DRIFT_THRESHOLD)
+
     drift_report = Report([data_drift_preset], include_tests=True)
     drift_report_result = drift_report.run(
         reference_data=reference_features,
