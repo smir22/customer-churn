@@ -4,6 +4,8 @@ Predict which telecom customers are likely to leave, and run the model through a
 
 **[Watch the demo](docs/demo.mp4)** to see the full loop: train, register, serve, predict and detect drift.
 
+**[Read the case study](docs/case-study.md)** for the decisions, trade-offs and what I learned.
+
 **Stack:** scikit-learn, MLflow, PostgreSQL, FastAPI, Evidently, Docker Compose, uv and Make.
 
 [Overview](#overview) · [Architecture](#architecture) · [Setup](#setup) · [Lifecycle](#the-model-lifecycle) · [Screenshots](#screenshots) · [Production](#what-id-add-for-production)
@@ -19,6 +21,8 @@ Predict which telecom customers are likely to leave, and run the model through a
 | F1 | Precision | Recall | Accuracy |
 | --- | --- | --- | --- |
 | 0.818 | 0.833 | 0.803 | 0.949 |
+
+**These scores are too optimistic for new customers.** Many rows look like slightly changed copies of the same customers, so the test data is very similar to the training data. When each customer's copies are kept together, average cross-validation F1 drops from 0.85 to about 0.41. The [case study](docs/case-study.md#the-result) explains how I checked.
 
 F1 for the churn class is the main measure. Accuracy can mislead here, because predicting that nobody leaves would already be about 86% accurate on these customers. Precision shows how many flagged customers really left, and recall shows how many of the customers who left were flagged.
 
