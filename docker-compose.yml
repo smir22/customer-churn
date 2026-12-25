@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: mlflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
@@ -13,8 +14,8 @@ services:
       timeout: 3s
       retries: 10
 
-
   mlflow:
+    restart: unless-stopped
     build:
       context: ./docker
       dockerfile: mlflow.Dockerfile
@@ -49,10 +50,12 @@ services:
       start_period: 60s
 
   serving:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: docker/serving.Dockerfile
 
+    # On the first run, register the production model before starting this service.
     depends_on:
       mlflow:
         condition: service_healthy
