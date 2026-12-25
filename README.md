@@ -139,7 +139,7 @@ Compose waits for PostgreSQL to accept connections before starting MLflow, then 
 1. **Train.** `make train` holds out 30% of customer profiles for testing, then runs five-fold cross-validation on the rest. Customers with identical inputs always stay on the same side of a split, so the model isn't tested on a profile it has already seen.
 2. **Track.** Each run logs its settings, scores, dataset hash, package versions and model to MLflow.
 3. **Register.** `make register` finds the run with the highest mean cross-validation F1. It moves the `production` alias only if that run beats the current model and passes a sample prediction. Test scores are never used to choose a model.
-4. **Serve.** The API loads whichever version holds the `production` alias. `make reload` switches to a newly promoted model without a restart. If the new model fails to load or predict, the API keeps the old one.
+4. **Serve.** The API loads whichever version holds the `production` alias. It only knows the model's name and alias, never a file path, so a new model can go live without changing or rebuilding the API. `make reload` switches to a newly promoted model without a restart. If the new model fails to load or predict, the API keeps the old one.
 5. **Detect drift.** `make drift-check` compares the training data with current data, saves `drift_report.html` and `drift_summary.json`, and logs both to MLflow.
 
 To take another model through the loop:
@@ -152,7 +152,9 @@ make reload
 
 ### Drift results
 
-The current data is simulated: call time is tripled and texts are cut to about a quarter. Evidently flags exactly those two features out of 12. In a separate check on the held-out customers, the same shift cut the production model's F1 from 0.82 to 0.68.
+The current data is simulated: call time is tripled and texts are cut to about a quarter. Evidently flags exactly those two features out of 12. It measures how far each feature's distribution moved and flags scores of 0.1 or more. Call time scored 2.15, texts 0.49 and the other ten 0.
+
+In a separate check on the held-out customers, the same shift cut the production model's F1 from 0.82 to 0.68.
 
 The check reports dataset drift when at least 10% of features change. That suits the 2,187 rows compared here, but small batches give false alarms. In a test with unshifted data, 19 of 40 samples of 200 rows were flagged, compared with 1 of 40 samples of 500 rows.
 
