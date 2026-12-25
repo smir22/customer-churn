@@ -1,6 +1,8 @@
 from pathlib import Path
 
 DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "CustomerChurn.csv"
+REFERENCE_PATH = DATA_PATH.with_name("reference.csv")
+DRIFTED_PATH = DATA_PATH.with_name("drifted.csv")
 TARGET = "churn"
 
 # Exclude age_group because each age already maps to one group in this dataset.

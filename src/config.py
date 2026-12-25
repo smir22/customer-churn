@@ -2,6 +2,7 @@ import os
 
 # Training and registration share these names. Override them in the shell when needed.
 EXPERIMENT_NAME = os.getenv("MLFLOW_EXPERIMENT_NAME", "customer-churn")
+MONITORING_EXPERIMENT_NAME = os.getenv("MLFLOW_MONITORING_EXPERIMENT_NAME", "customer-churn-monitoring")
 MODEL_NAME = os.getenv("MODEL_NAME", "customer-churn-predictor")
 MODEL_ALIAS = os.getenv("MODEL_ALIAS", "production")
 

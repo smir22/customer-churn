@@ -17,3 +17,9 @@ wheels/
 # MLflow
 /mlflow-artifacts/
 /mlruns/
+
+# Generated drift data and reports
+/data/reference.csv
+/data/drifted.csv
+/drift_report.html
+/drift_summary.json

@@ -16,5 +16,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "evidently==0.7.23",
     "pip>=26.3.1",
 ]
