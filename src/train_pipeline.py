@@ -8,10 +8,11 @@ import mlflow.sklearn
 from mlflow.models import infer_signature
 
 from src.config import CV_FOLDS, EXPERIMENT_NAME, SPLIT_SEED, get_tracking_uri
-from src.data import load_data, prepare_training_data, split_data
+from src.data import load_data_with_hash, prepare_training_data, split_data
 from src.evaluation import cross_validate_model, evaluate_model
 from src.features import DATA_PATH, FEATURE_NAMES, TARGET
 from src.model import MODEL_PATH, save_model, train_model
+from src.tracking import log_dataset, log_runtime_versions
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def main():
     args = parse_args()
     configure_logging(args.verbose)
 
-    raw_data = load_data(DATA_PATH)
+    raw_data, dataset_sha256 = load_data_with_hash(DATA_PATH)
     data = prepare_training_data(raw_data)
 
     X = data[FEATURE_NAMES]
@@ -65,12 +66,20 @@ def main():
     mlflow.set_experiment(EXPERIMENT_NAME)
 
     # Keep the parameters, metrics and saved model together under one run ID.
-    with mlflow.start_run() as run:
+    with mlflow.start_run(tags={"run_type": "training"}) as run:
         if args.verbose:
             logger.info(f"MLflow run: {run.info.run_id}")
 
+        # Include the churn labels in each fingerprint so a corrected label is traceable.
+        training_data = data.loc[X_train.index]
+        test_data = data.loc[X_test.index]
+        log_dataset(training_data, DATA_PATH, context="training", target=TARGET)
+        log_dataset(test_data, DATA_PATH, context="test", target=TARGET)
+        log_runtime_versions("mlflow", "pandas", "numpy", "scikit-learn", "skops", "joblib")
+
         # Record both seeds so we can reproduce the data split and the forest.
         mlflow.log_params({
+            "dataset_sha256": dataset_sha256,
             "n_estimators": args.n_estimators,
             "max_depth": args.max_depth,
             "random_state": args.random_state,

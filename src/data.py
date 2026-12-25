@@ -1,4 +1,6 @@
+import hashlib
 import logging
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -11,12 +13,21 @@ from src.features import FEATURE_NAMES, TARGET, normalize_column
 logger = logging.getLogger(__name__)
 
 
-def load_data(path: str | Path) -> pd.DataFrame:
+def load_data_with_hash(path: str | Path) -> tuple[pd.DataFrame, str]:
     file_path = Path(path)
     if not file_path.is_file():
         raise FileNotFoundError(f"Data file not found: {path}")
-    df = pd.read_csv(file_path)
+
+    # Hash the same bytes we parse, even if the CSV is replaced during a run.
+    csv_bytes = file_path.read_bytes()
+    csv_sha256 = hashlib.sha256(csv_bytes).hexdigest()
+    df = pd.read_csv(BytesIO(csv_bytes))
     logger.info(f"Loaded {len(df)} rows from {path}")
+    return df, csv_sha256
+
+
+def load_data(path: str | Path) -> pd.DataFrame:
+    df, _ = load_data_with_hash(path)
     return df
 
 
